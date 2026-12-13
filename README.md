@@ -1,42 +1,33 @@
 # photorg
 
-Organize photos from the command line — a Swiss Army knife for your photo library.
+Organize photos from the command line — a Swiss Army knife for your photo library. One Rust binary, many small tools. Dry-run by default, never overwrites.
 
 ## Tools
 
-### `date-rename`
-
-Rename photos by the date they were taken (EXIF metadata):
+### `date-rename` — rename by EXIF date taken
 
 ```sh
 photorg date-rename [--apply] <folder-or-file>
+# IMG_1234.jpg -> 20240115-10:30:45-IMG_1234.jpg
 ```
 
-- New name: `YYYYMMDD-HH:MM:SS-[original name].[ending]`
-- Dry-run by default — `--apply` to actually rename
-- Already-renamed files are skipped
+Already-renamed files are skipped. Top level only.
 
-### `organize`
-
-Sort photos into `original/` plus quality/subject folders (`great`,
-`bad`, `duplicates`, `panoramas`, `people`, `portraits`) with small
-local vision models — nothing leaves the machine, no server needed:
+### `organize` — sort by quality & subject (local models, offline)
 
 ```sh
 photorg organize [--apply] <folder-or-file>
 ```
 
-- Dry-run by default — `--apply` to actually move/copy
-- Models download once to `~/.cache/photorg/models/`; results are
-  cached in the folder (`.photorg/organize-cache.json`) for fast re-runs
+Moves photos to `original/`, copies them into `great/ bad/ duplicates/ panoramas/ people/ portraits/` — faces, persons, closed eyes and blurry people detected with small ONNX models. No image leaves the machine, no server stays running. Models download once to `~/.cache/photorg/models/`; results cached in `.photorg/` for fast re-runs.
 
 ## Build
 
 ```sh
-cargo build --release
+cargo build --release   # needs a C linker (cc) and ar
 cp target/release/photorg ~/.local/bin/
 ```
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Specs: [SPECS.md](SPECS.md) · Workflow: [AGENTS.md](AGENTS.md)
+MIT — see [LICENSE](LICENSE). Specs: [SPECS.md](SPECS.md) · Changelog: [docs](docs/changelog.md) · Workflow: [AGENTS.md](AGENTS.md)
