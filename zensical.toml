@@ -1,6 +1,8 @@
 [project]
-site_url = "https://photorg.github.io/"
+site_url = "https://hollstein.github.io/photorg/"
 site_name = "photorg"
+repo_url = "https://github.com/hollstein/photorg"
+repo_name = "hollstein/photorg"
 site_description = "Organize photos from the command line"
 copyright = "Copyright &copy; 2026 Andre · MIT License"
 
