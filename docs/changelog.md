@@ -2,6 +2,10 @@
 
 Versioning: **MAJOR** = new tool · **MINOR** = update/feature · **PATCH** = bugfix/docs.
 
+## 1.0.1 — 2026-12-13
+
+- Docs: detailed `organize` heuristics page; Pages link in README. No code changes.
+
 ## 1.0.0 — 2026-12-13
 
 - New tool `organize`: moves photos to `original/` and copies them into `great/`, `bad/`, `duplicates/`, `panoramas/`, `people/`, `portraits/` using local ONNX models (YuNet faces, YOLOv5n persons, FaceMesh eye-aspect-ratio, MUSIQ sharpness on people). No image leaves the machine; models download once to the user cache. Dry-run by default, features cached in-folder.
