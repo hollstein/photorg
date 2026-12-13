@@ -8,12 +8,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
+use sha2::{Digest, Sha256};
 
-use crate::classify;
-use crate::features::{OrganizeCache, PhotoFeatures};
+use crate::classify::{self, Category};
+use crate::features::{
+    OrganizeCache, OrganizeManifest, OrganizeMeta, PhotoFeatures, FEATURE_VERSION,
+};
 use crate::naming;
 use crate::scan;
 use crate::vision;
@@ -38,8 +42,21 @@ struct Item {
     /// True when the photo already lives in `original/` (resume after an
     /// interrupted --apply): no move needed, only category copies.
     in_original: bool,
+    /// Set when this photo was found only in a category folder during
+    /// reconcile: copy it into `original/` first (on --apply).
+    adopt_from: Option<PathBuf>,
+    sha256: Option<String>,
     features: Option<PhotoFeatures>,
 }
+
+const CATEGORY_DIRS: [Category; 6] = [
+    Category::Great,
+    Category::Bad,
+    Category::Duplicates,
+    Category::Panoramas,
+    Category::People,
+    Category::Portraits,
+];
 
 pub fn run(input: &Path, apply: bool) -> u8 {
     let started = std::time::Instant::now();
@@ -73,6 +90,8 @@ pub fn run(input: &Path, apply: bool) -> u8 {
                 path: path.clone(),
                 file_name: name,
                 in_original: false,
+                adopt_from: None,
+                sha256: None,
                 features: None,
             });
         } else {
@@ -96,12 +115,94 @@ pub fn run(input: &Path, apply: bool) -> u8 {
                     path,
                     file_name: name,
                     in_original: true,
+                    adopt_from: None,
+                    sha256: None,
                     features: None,
                 });
             }
         }
     }
     items.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+
+    // Content hashes (manifest identity + reconcile matching).
+    for item in &mut items {
+        item.sha256 = file_sha256(&item.path);
+    }
+
+    // Organizer stamp: decide fresh / already-organized / stale.
+    let photorg_dir = target_dir.join(".photorg");
+    let meta_path = photorg_dir.join("organize-meta.json");
+    let manifest_path = photorg_dir.join("organize-manifest.json");
+    let old_manifest = OrganizeManifest::load(&manifest_path);
+    let meta = OrganizeMeta::load(&meta_path);
+    let current = current_stamp();
+    #[derive(PartialEq)]
+    enum Mode {
+        Fresh,
+        Current,
+        Stale,
+    }
+    let category_files = scan_category_files(&target_dir);
+    let mode = match &meta {
+        Some(m) if stamp_eq(m, &current) => Mode::Current,
+        Some(m) if stamp_newer(m, &current) => {
+            eprintln!(
+                "error: this folder was organized by photorg {} (newer than this photorg {}); refusing to touch it",
+                m.tool_version, current.tool_version
+            );
+            return 1;
+        }
+        Some(_) => Mode::Stale,
+        None => {
+            if items.iter().any(|i| i.in_original) || !category_files.is_empty() {
+                Mode::Stale
+            } else {
+                Mode::Fresh
+            }
+        }
+    };
+    if mode == Mode::Current {
+        let has_new_top = items.iter().any(|i| !i.in_original);
+        let has_originals = items.iter().any(|i| i.in_original);
+        if !has_new_top && (has_originals || category_files.is_empty()) {
+            println!(
+                "Already organized with photorg {} — nothing to do. Add new photos to the top level to organize them.",
+                current.tool_version
+            );
+            eprintln!("Done in {:.1}s", started.elapsed().as_secs_f64());
+            return 0;
+        }
+        // Same stamp but new top-level photos: only those are processed
+        // below (existing originals keep their categories).
+    }
+
+    // Reconcile (stale stamp): photos that exist only in a category
+    // folder are adopted — copied back into original/ on --apply — so
+    // original/ is again the complete source set for re-classification.
+    let mut category_file_hashes: Vec<(Category, PathBuf, Option<String>)> = Vec::new();
+    if mode == Mode::Stale {
+        let original_hashes: HashSet<String> =
+            items.iter().filter_map(|i| i.sha256.clone()).collect();
+        let mut adopted_hashes: HashSet<String> = HashSet::new();
+        for (cat, path) in &category_files {
+            let hash = file_sha256(path);
+            category_file_hashes.push((*cat, path.clone(), hash.clone()));
+            let Some(hash) = hash else { continue };
+            if original_hashes.contains(&hash) || !adopted_hashes.insert(hash.clone()) {
+                continue;
+            }
+            items.push(Item {
+                path: path.clone(),
+                file_name: display_name(path),
+                in_original: true,
+                adopt_from: Some(path.clone()),
+                sha256: Some(hash),
+                features: None,
+            });
+        }
+        items.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+    }
+    let process_all = mode != Mode::Current;
 
     // Load feature cache.
     let cache_path = target_dir.join(".photorg").join("organize-cache.json");
@@ -240,7 +341,12 @@ pub fn run(input: &Path, apply: bool) -> u8 {
         skipped += 1;
         println!("SKIP {name} (unsupported by organize)");
     }
+    let mut cats_by_idx: HashMap<usize, Vec<Category>> = HashMap::new();
+    let mut moved_names: HashMap<usize, String> = HashMap::new();
     for (idx, item) in items.iter().enumerate() {
+        if !process_all && item.in_original {
+            continue; // same-stamp run: existing originals keep categories
+        }
         let Some(features) = &item.features else {
             continue; // already counted as error above
         };
@@ -262,6 +368,7 @@ pub fn run(input: &Path, apply: bool) -> u8 {
         } else {
             format!(" ({reason})")
         };
+        cats_by_idx.insert(idx, cats.clone());
 
         if apply {
             // Progress heartbeat on stderr (the plan/result line follows
@@ -271,7 +378,13 @@ pub fn run(input: &Path, apply: bool) -> u8 {
 
         if !apply {
             organized += 1;
-            if item.in_original {
+            if let Some(from) = &item.adopt_from {
+                println!(
+                    "ADOPT {} -> original/ (only found in a category folder)",
+                    from.display()
+                );
+            }
+            if item.in_original && item.adopt_from.is_none() {
                 println!(
                     "{} -> {}{suffix} (already in original/)",
                     item.file_name,
@@ -288,7 +401,24 @@ pub fn run(input: &Path, apply: bool) -> u8 {
         }
 
         // --apply: move to original/ first (unless already there).
-        let (src_path, moved_name) = if item.in_original {
+        let (src_path, moved_name) = if let Some(from) = &item.adopt_from {
+            match copy_to_original(&target_dir, from, &item.file_name, &mut planned_targets) {
+                Ok(name) => {
+                    println!(
+                        "ADOPT {} -> original/ (only found in a category folder)",
+                        from.display()
+                    );
+                    let p = original_dir.join(&name);
+                    moved_names.insert(idx, name.clone());
+                    (p, name)
+                }
+                Err(e) => {
+                    errors += 1;
+                    eprintln!("ERROR {}: {e}", item.file_name);
+                    continue;
+                }
+            }
+        } else if item.in_original {
             (item.path.clone(), item.file_name.clone())
         } else {
             match move_to_original(
@@ -299,6 +429,7 @@ pub fn run(input: &Path, apply: bool) -> u8 {
             ) {
                 Ok(name) => {
                     let p = original_dir.join(&name);
+                    moved_names.insert(idx, name.clone());
                     (p, name)
                 }
                 Err(e) => {
@@ -349,7 +480,7 @@ pub fn run(input: &Path, apply: bool) -> u8 {
         if !copy_failed {
             organized += 1;
         }
-        if item.in_original {
+        if item.in_original && item.adopt_from.is_none() {
             println!(
                 "{} -> {}{suffix} (already in original/)",
                 item.file_name,
@@ -360,6 +491,87 @@ pub fn run(input: &Path, apply: bool) -> u8 {
                 "{} -> original/, {}{suffix}",
                 item.file_name,
                 cat_names.join("/, ")
+            );
+        }
+    }
+
+    // Stale-copy warnings (stale-stamp runs only): category copies that
+    // the current rules would no longer place there. Never deleted.
+    if mode == Mode::Stale {
+        for (cat, path, hash) in &category_file_hashes {
+            let Some(hash) = hash else { continue };
+            let Some(idx) = items
+                .iter()
+                .position(|i| i.sha256.as_deref() == Some(hash.as_str()))
+            else {
+                continue;
+            };
+            if let Some(cats) = cats_by_idx.get(&idx) {
+                if !cats.contains(cat) {
+                    let names: Vec<&str> = cats.iter().map(|c| c.dir_name()).collect();
+                    eprintln!(
+                        "STALE {}/{} — current rules place this photo in {} (left untouched)",
+                        cat.dir_name(),
+                        display_name(path),
+                        names.join(", ")
+                    );
+                }
+            }
+        }
+    }
+
+    // Successful --apply stamps the folder and writes the manifest, so
+    // the next run can skip / reconcile precisely. Partial failures
+    // leave the old stamp in place so a re-run reconciles.
+    if apply && errors == 0 {
+        let mut entries = Vec::new();
+        for (idx, item) in items.iter().enumerate() {
+            let Some(hash) = &item.sha256 else { continue };
+            let cats: Vec<String> = if let Some(c) = cats_by_idx.get(&idx) {
+                c.iter().map(|c| c.dir_name().to_string()).collect()
+            } else if let Some(old) = old_manifest.by_hash(hash) {
+                old.categories.clone()
+            } else {
+                Vec::new()
+            };
+            entries.push(crate::features::ManifestEntry {
+                file_name: moved_names
+                    .get(&idx)
+                    .cloned()
+                    .unwrap_or_else(|| item.file_name.clone()),
+                sha256: hash.clone(),
+                size: item
+                    .features
+                    .as_ref()
+                    .map(|f| f.size)
+                    .unwrap_or_else(|| stat_key(&item.path).0),
+                categories: cats,
+            });
+        }
+        let manifest = OrganizeManifest {
+            version: 1,
+            entries,
+        };
+        if let Err(e) = manifest.save(&manifest_path) {
+            eprintln!(
+                "warning: could not write manifest {}: {e}",
+                manifest_path.display()
+            );
+        }
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let new_meta = OrganizeMeta {
+            tool_version: current.tool_version.clone(),
+            feature_version: FEATURE_VERSION,
+            rules_version: classify::RULES_VERSION,
+            organized_at_unix: now_unix,
+        };
+        if let Err(e) = new_meta.save(&meta_path) {
+            eprintln!(
+                "warning: could not write organizer stamp {}: {e}",
+                meta_path.display()
             );
         }
     }
@@ -375,6 +587,104 @@ pub fn run(input: &Path, apply: bool) -> u8 {
     } else {
         0
     }
+}
+
+fn current_stamp() -> OrganizeMeta {
+    OrganizeMeta {
+        tool_version: env!("CARGO_PKG_VERSION").to_string(),
+        feature_version: FEATURE_VERSION,
+        rules_version: classify::RULES_VERSION,
+        organized_at_unix: 0,
+    }
+}
+
+fn stamp_eq(a: &OrganizeMeta, b: &OrganizeMeta) -> bool {
+    a.tool_version == b.tool_version
+        && a.feature_version == b.feature_version
+        && a.rules_version == b.rules_version
+}
+
+fn version_tuple(v: &str) -> (u64, u64, u64) {
+    let mut parts = v.split('.').map(|p| p.trim().parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+/// True when the stored stamp comes from a newer photorg (or a newer
+/// feature/rules format) than this binary.
+fn stamp_newer(stored: &OrganizeMeta, current: &OrganizeMeta) -> bool {
+    let (s, c) = (
+        version_tuple(&stored.tool_version),
+        version_tuple(&current.tool_version),
+    );
+    if s != c {
+        return s > c;
+    }
+    stored.feature_version > current.feature_version || stored.rules_version > current.rules_version
+}
+
+fn file_sha256(path: &Path) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
+/// All decodable files sitting directly in any category folder.
+fn scan_category_files(target_dir: &Path) -> Vec<(Category, PathBuf)> {
+    let mut out = Vec::new();
+    for cat in CATEGORY_DIRS {
+        let dir = target_dir.join(cat.dir_name());
+        if !dir.is_dir() {
+            continue;
+        }
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if entry.file_type().map(|t| t.is_file()).unwrap_or(false) && is_decodable(&path) {
+                    out.push((cat, path));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Copy a category-only photo back into `original/` (reconcile).
+/// Returns the final file name inside `original/`.
+fn copy_to_original(
+    target_dir: &Path,
+    from: &Path,
+    file_name: &str,
+    planned: &mut HashSet<(String, String)>,
+) -> Result<String, String> {
+    let dir = target_dir.join("original");
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let dest_name = resolve_collision_in(&dir, file_name, planned, "original");
+    let dest = dir.join(&dest_name);
+    if dest.symlink_metadata().is_ok() {
+        return Err("target already exists in original/".into());
+    }
+    // Same content already adopted in this run under another name?
+    fs::copy(from, &dest).map_err(|e| format!("copy into original/ failed: {e}"))?;
+    planned.insert(("original".to_string(), dest_name.to_lowercase()));
+    Ok(dest_name)
 }
 
 fn display_name(path: &Path) -> String {
@@ -450,4 +760,53 @@ fn resolve_collision_in(
         }
     }
     unreachable!("suffix counter always finds a free name")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta(tool: &str, feature: u32, rules: u32) -> OrganizeMeta {
+        OrganizeMeta {
+            tool_version: tool.to_string(),
+            feature_version: feature,
+            rules_version: rules,
+            organized_at_unix: 0,
+        }
+    }
+
+    #[test]
+    fn stamp_equality_needs_all_parts() {
+        let cur = current_stamp();
+        assert!(stamp_eq(&cur.clone(), &cur));
+        assert!(!stamp_eq(
+            &meta(
+                &cur.tool_version.clone(),
+                cur.feature_version + 1,
+                cur.rules_version
+            ),
+            &cur
+        ));
+        assert!(!stamp_eq(
+            &meta("0.0.1", cur.feature_version, cur.rules_version),
+            &cur
+        ));
+    }
+
+    #[test]
+    fn newer_tool_stamp_is_newer() {
+        let cur = meta("0.1.1", 1, 1);
+        assert!(stamp_newer(&meta("0.2.0", 1, 1), &cur));
+        assert!(stamp_newer(&meta("1.0.0", 1, 1), &cur));
+        assert!(!stamp_newer(&meta("0.1.0", 1, 1), &cur));
+        assert!(!stamp_newer(&meta("0.1.1", 1, 1), &cur));
+    }
+
+    #[test]
+    fn newer_format_stamp_is_newer_even_same_tool() {
+        let cur = meta("0.1.1", 1, 1);
+        assert!(stamp_newer(&meta("0.1.1", 2, 1), &cur));
+        assert!(stamp_newer(&meta("0.1.1", 1, 9), &cur));
+        assert!(!stamp_newer(&meta("0.1.1", 1, 0), &cur));
+    }
 }

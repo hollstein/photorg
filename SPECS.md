@@ -124,6 +124,24 @@ photorg organize [--apply] <input>
   during (potentially minutes-long) analysis — `[n/total] file`
   counters, organizing lines, elapsed time — goes to stderr so
   stdout stays machine-parseable.
+- **Re-running on an organized folder.** A successful `--apply`
+  stamps the folder (`.photorg/organize-meta.json`:
+  `{tool_version, feature_version, rules_version}`) and writes a
+  content-hash manifest (`.photorg/organize-manifest.json`).
+  - Same stamp, no new top-level photos → prints
+    `Already organized with photorg X — nothing to do`, exit 0.
+  - Same stamp, new top-level photos → only the new photos are
+    organized into the existing structure.
+  - Older stamp → **reconcile, then re-run from `original/`**:
+    photos found only in category folders are first copied back into
+    `original/` (matched by SHA-256; dry-run shows `ADOPT …` lines),
+    then everything is re-classified. Category copies the current
+    rules would no longer place there are reported as `STALE …` on
+    stderr and left untouched (never deleted). The stamp/manifest
+    are rewritten only on a fully successful `--apply`.
+  - Newer stamp (downgrade) → refuse with an error, change nothing.
+  - No stamp but an organized structure (`original/`/categories
+    present) counts as stale.
 - **Known limitations (v1).** Composition/aesthetics beyond the
   defects above are not judged. MUSIQ margins are narrow (blurry
   faces 18–26 vs sharp 27–64 on the calibration set); squinting can

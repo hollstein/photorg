@@ -74,6 +74,74 @@ pub struct OrganizeCache {
     pub entries: Vec<PhotoFeatures>,
 }
 
+/// Stamp written into an organized folder (`.photorg/organize-meta.json`).
+/// Re-running with an equal stamp is a no-op; an older stamp triggers
+/// reconcile + re-run from `original/`; a newer stamp is refused.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct OrganizeMeta {
+    pub tool_version: String,
+    pub feature_version: u32,
+    pub rules_version: u32,
+    pub organized_at_unix: u64,
+}
+
+impl OrganizeMeta {
+    pub fn load(path: &std::path::Path) -> Option<OrganizeMeta> {
+        let text = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        std::fs::write(path, text)
+    }
+}
+
+/// One photo in the manifest: its identity by content hash and the
+/// categories it was placed in by the last successful --apply.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ManifestEntry {
+    /// File name inside `original/`.
+    pub file_name: String,
+    pub sha256: String,
+    pub size: u64,
+    pub categories: Vec<String>,
+}
+
+/// `.photorg/organize-manifest.json` — written on successful --apply so
+/// later runs can reconcile folder contents by content hash.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct OrganizeManifest {
+    pub version: u32,
+    pub entries: Vec<ManifestEntry>,
+}
+
+impl OrganizeManifest {
+    pub fn load(path: &std::path::Path) -> OrganizeManifest {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        std::fs::write(path, text)
+    }
+
+    pub fn by_hash(&self, sha256: &str) -> Option<&ManifestEntry> {
+        self.entries.iter().find(|e| e.sha256 == sha256)
+    }
+}
+
 impl OrganizeCache {
     pub fn load(path: &std::path::Path) -> Option<OrganizeCache> {
         let text = std::fs::read_to_string(path).ok()?;
