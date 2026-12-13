@@ -12,11 +12,25 @@ this file wins for process — and fix the other one in the same change.
   commit directly to `main` or `dev`.
 - Features: branch `feature/<name>` from `dev`, merge back with `--no-ff`.
 - Releases: branch `release/<version>` from `dev`, merge to `main` *and*
-  back to `dev`, tag `vX.Y.Z` on `main`.
+  back to `dev`, tag `vX.Y.Z` on `main` (see "Versioning" below). Bump
+  `version` in `Cargo.toml` on the release branch and commit the resulting
+  `Cargo.lock` change with it.
 - Hotfixes: branch `hotfix/<name>` from `main`, merge to `main` and `dev`.
 - Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`,
   `chore:` (optionally with scope, e.g. `feat(date-rename): …`).
 - Every behavioural change updates `SPECS.md` in the same branch.
+
+## Versioning
+
+`MAJOR.MINOR.PATCH` (SemVer-style), tagged `vX.Y.Z` on `main`:
+
+- **MAJOR** — a new tool is added (e.g. shipping a second tool bumps it);
+  MINOR and PATCH reset to `0`.
+- **MINOR** — updates/features to existing tools; PATCH resets to `0`.
+- **PATCH** — bugfixes (and docs/chore-only releases).
+
+`v0.1.0` was the initial release (first tool, `date-rename`); the scheme
+applies from the next release onward.
 
 ## Toolchain & commands
 
