@@ -14,6 +14,19 @@ pub struct Cli {
 pub enum Tool {
     /// Rename image files by the date they were taken (EXIF metadata).
     DateRename(DateRenameArgs),
+    /// Sort photos into original/ and quality/subject category folders
+    /// using local vision models (no image leaves the machine).
+    Organize(OrganizeArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct OrganizeArgs {
+    /// Actually move/copy. Without this flag only the plan is printed.
+    #[arg(long)]
+    pub apply: bool,
+
+    /// Input folder (top level only) or single image file.
+    pub input: PathBuf,
 }
 
 #[derive(Args, Debug)]
