@@ -304,6 +304,38 @@ fn collision_with_existing_target_gets_suffix() {
 }
 
 #[test]
+fn already_renamed_files_are_skipped_even_if_timestamp_differs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // Wrong/stale prefix timestamp, but EXIF says 2024 — must NOT be renamed.
+    let renamed = write(
+        dir.path(),
+        "19990101-00:00:00-old.jpg",
+        &jpeg_with_exif(Some("2024:01:15 10:30:45"), None, None),
+    );
+    // Already-renamed prefix and no EXIF at all — still skipped as renamed.
+    let renamed_no_exif = write(
+        dir.path(),
+        "20200101-01:02:03-noexif.jpg",
+        &[0xFF, 0xD8, 0xFF, 0xD9],
+    );
+
+    let out = photorg(&["date-rename", "--apply", dir.path().to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = stdout(&out);
+    assert!(
+        text.contains("19990101-00:00:00-old.jpg (already renamed)"),
+        "got: {text}"
+    );
+    assert!(text.contains("Renamed 0"), "got: {text}");
+    assert!(renamed.exists() && renamed_no_exif.exists());
+    assert!(!dir.path().join("20240115-10:30:45-old.jpg").exists());
+}
+
+#[test]
 fn missing_input_fails() {
     let out = photorg(&["date-rename", "/definitely/not/here"]);
     assert_eq!(out.status.code(), Some(1));

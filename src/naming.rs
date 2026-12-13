@@ -26,11 +26,12 @@ fn format_timestamp(dt: &NaiveDateTime) -> String {
     dt.format("%Y%m%d-%H:%M:%S").to_string()
 }
 
-/// Does `stem` start with a `YYYYMMDD-HH:MM:SS-` prefix? Returns it if so.
-fn strip_existing_prefix(stem: &str) -> Option<(&str, &str)> {
+/// Does `stem` start with a `YYYYMMDD-HH:MM:SS-` prefix (i.e. was this file
+/// already renamed by photorg)?
+fn stem_has_renamed_prefix(stem: &str) -> bool {
     let bytes = stem.as_bytes();
     if bytes.len() < PREFIX_LEN {
-        return None;
+        return false;
     }
     let digit = |b: u8| b.is_ascii_digit();
     let pattern_ok = bytes[0..8].iter().all(|&b| digit(b))
@@ -44,17 +45,21 @@ fn strip_existing_prefix(stem: &str) -> Option<(&str, &str)> {
         && digit(bytes[15])
         && digit(bytes[16])
         && bytes[17] == b'-';
-    if pattern_ok {
-        Some((&stem[..PREFIX_LEN - 1], &stem[PREFIX_LEN..]))
-    } else {
-        None
-    }
+    pattern_ok
+}
+
+/// Does this path's file stem already carry a `YYYYMMDD-HH:MM:SS-` prefix?
+pub fn has_renamed_prefix(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .map(stem_has_renamed_prefix)
+        .unwrap_or(false)
 }
 
 pub enum NameOutcome {
     /// Target file name (not path) to rename to.
     Target(String),
-    /// Already carries exactly the desired prefix.
+    /// Already carries a `YYYYMMDD-HH:MM:SS-` prefix — skip, never touch again.
     AlreadyRenamed,
     /// Cannot build a name (non-UTF-8 stem/extension) — caller skips.
     UnusableName,
@@ -72,16 +77,14 @@ pub fn target_name(path: &Path, taken: &NaiveDateTime) -> NameOutcome {
         return NameOutcome::UnusableName;
     }
 
-    let timestamp = format_timestamp(taken);
-    let base = match strip_existing_prefix(stem) {
-        // Prefix already present with the correct timestamp: idempotent skip.
-        Some((existing, _)) if existing == timestamp => return NameOutcome::AlreadyRenamed,
-        // Prefix present but stale: replace it.
-        Some((_, rest)) => rest,
-        None => stem,
-    };
+    // Already renamed by us (any such prefix, whatever its timestamp):
+    // skip the file — never rename it again.
+    if stem_has_renamed_prefix(stem) {
+        return NameOutcome::AlreadyRenamed;
+    }
 
-    NameOutcome::Target(format!("{timestamp}-{base}.{ext}"))
+    let timestamp = format_timestamp(taken);
+    NameOutcome::Target(format!("{timestamp}-{stem}.{ext}"))
 }
 
 /// Resolve collisions: if `target` is taken on disk in `dir` or already
@@ -145,17 +148,16 @@ mod tests {
     }
 
     #[test]
-    fn stale_prefix_is_replaced() {
+    fn any_existing_prefix_is_skipped_even_if_timestamp_differs() {
         let out = target_name(
             Path::new("19990101-00:00:00-IMG_1234.jpg"),
             &dt("2024-01-15 10:30:45"),
         );
-        match out {
-            NameOutcome::Target(name) => {
-                assert_eq!(name, "20240115-10:30:45-IMG_1234.jpg");
-            }
-            _ => panic!("expected Target"),
-        }
+        assert!(matches!(out, NameOutcome::AlreadyRenamed));
+        assert!(has_renamed_prefix(Path::new(
+            "19990101-00:00:00-IMG_1234.jpg"
+        )));
+        assert!(!has_renamed_prefix(Path::new("IMG_1234.jpg")));
     }
 
     #[test]
