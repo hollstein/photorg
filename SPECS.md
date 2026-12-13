@@ -68,14 +68,89 @@ photorg date-rename [--apply] <input>
 - Re-running `--apply` after a successful run renames nothing further.
 - A single file as input works the same way.
 
+### `organize`
+
+Sort photos by quality and subject using small local vision models —
+**no image ever leaves the machine, and no server is involved**:
+inference runs in-process (ONNX via `ort`). Models (~115 MB total,
+mostly MUSIQ) download once into `~/.cache/photorg/models/`
+(override: `PHOTORG_MODEL_DIR`; `PHOTORG_OFFLINE=1` forbids downloads).
+
+```
+photorg organize [--apply] <input>
+```
+
+- **Dry-run by default.** Without `--apply` only the plan is printed.
+  Feature analysis results are cached either way (see below), so
+  re-runs are fast and resumable.
+- **Scope.** Input folder ⇒ its direct files (top level, not
+  recursive); input file ⇒ just that file, organized in its parent
+  folder. Already-organized photos in `original/` are picked up for
+  resume (missing category copies are completed, existing ones are
+  not duplicated). Decodable formats only: `jpg jpeg png gif webp bmp
+  tif tiff`; HEIC/AVIF/RAW are skipped with a reason.
+- **Move + copies.** With `--apply`, each photo is first **moved** into
+  a newly created `original/` subdir, then **copied** into one or more
+  category folders (multiple copies allowed): `great`, `bad`,
+  `duplicates`, `panoramas`, `people`, `portraits`. Renames/copies
+  never overwrite (collision suffixes `-2`, `-3`, …).
+- **Features (per photo, cached).** From four tiny ONNX models:
+  YuNet (faces + landmarks), YOLOv5n (person boxes), MediaPipe
+  FaceMesh (478 landmarks → eye-aspect-ratio), MUSIQ (quality score
+  per face crop). Plus EXIF orientation handling, full-resolution
+  Laplacian detail, and a 64-bit difference hash.
+- **Cache.** `<target>/.photorg/organize-cache.json` stores features
+  keyed by (name, size, mtime). A cache hit needs no model inference;
+  classification rules can be tuned without re-analysis. Delete the
+  file to force re-analysis.
+- **Quality defects ⇒ `bad` only:** eyes closed (both-eyes EAR < 0.10
+  on a frontal face ≥70px), person blurry (MUSIQ < 26 on the *largest*
+  judged face ≥100px — a plain Laplacian threshold does not separate
+  blur from foggy/low-texture scenes), or a face clipped at the frame
+  edge.
+- **Subjects ⇒ also copied to the specific folder (only if not
+  `bad`):** `portraits` (large face, ≤2 persons), else `people`
+  (persons or faces detected), else `panoramas` (no people detected).
+  Every non-bad, non-duplicate photo also lands in `great/`.
+- **Duplicates:** photos whose EXIF times (fallback: filename
+  timestamp prefix) are ≤30 s apart and whose dHash distance ≤10 form
+  a group (chaining allowed). The best-scoring member (defect-free,
+  then sharper/MUSIQ) gets its normal categories; all others go only
+  to `duplicates/`.
+- **Output.** One line per photo (`name -> original/, great/, people`
+  plus the reason for `bad`/`duplicates`), `SKIP` lines, summary
+  (`Would organize X, skipped Y, errors Z` / `Organized X, …`).
+  Per-file errors are reported and processing continues.
+- **Known limitations (v1).** Composition/aesthetics beyond the
+  defects above are not judged. MUSIQ margins are narrow (blurry
+  faces 18–26 vs sharp 27–64 on the calibration set); squinting can
+  still trip the eyes test. Thresholds live in `src/classify.rs`.
+
+#### Acceptance criteria
+
+- Dry-run prints the full plan and moves/copies nothing (cache may be
+  written).
+- `--apply` moves originals into `original/` and copies exactly the
+  planned categories; re-running is a no-op (no `-2` copies).
+- A folder with a burst of near-identical shots yields one winner in
+  its categories and the rest in `duplicates/`.
+- Blurry-subject photos (low MUSIQ on the main face) land in `bad/`,
+  including when the rest of the frame is sharp.
+- Missing models with `PHOTORG_OFFLINE=1` fail cleanly (exit 1,
+  models untouched, photos untouched); with network, models download
+  into the cache dir automatically on first use.
+- Single-file input organizes just that file in its parent folder.
+- ~272 photos analyze in ~3 min on the reference laptop (i7-7500U,
+  release build); cached re-runs are near-instant.
+
 ## Roadmap (not v1)
 
 Ideas to evaluate later, each as its own tool under the same grammar:
 
 - Duplicate detection (hashes / perceptual similarity)
-- ML-based tagging/classification (e.g. ONNX models via `ort`, or
-  `candle`/`linfa` in pure Rust) — runtime ML inside photorg, independent
-  of any coding model used to develop it
+- Further ML-based tagging/classification beyond `organize`
+  (runtime ML inside photorg via `ort`, independent of any coding
+  model used to develop it)
 - Folder-to-structure organizer (by date/camera), metadata editor tools
 
 Behaviour is only binding once it moves into a tool section above with

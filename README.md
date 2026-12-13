@@ -16,6 +16,20 @@ photorg date-rename [--apply] <folder-or-file>
 - Dry-run by default — `--apply` to actually rename
 - Already-renamed files are skipped
 
+### `organize`
+
+Sort photos into `original/` plus quality/subject folders (`great`,
+`bad`, `duplicates`, `panoramas`, `people`, `portraits`) with small
+local vision models — nothing leaves the machine, no server needed:
+
+```sh
+photorg organize [--apply] <folder-or-file>
+```
+
+- Dry-run by default — `--apply` to actually move/copy
+- Models download once to `~/.cache/photorg/models/`; results are
+  cached in the folder (`.photorg/organize-cache.json`) for fast re-runs
+
 ## Build
 
 ```sh

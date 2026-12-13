@@ -23,6 +23,26 @@ pub fn date_taken(path: &Path) -> Option<NaiveDateTime> {
     None
 }
 
+/// EXIF orientation tag (1..=8); defaults to 1 (as stored) when absent.
+pub fn exif_orientation(path: &Path) -> u32 {
+    let Some(exif) = read_exif(path) else {
+        return 1;
+    };
+    let Some(field) = exif.get_field(Tag::Orientation, In::PRIMARY) else {
+        return 1;
+    };
+    match &field.value {
+        Value::Short(v) => v.first().copied().unwrap_or(1) as u32,
+        Value::Long(v) => v.first().copied().unwrap_or(1),
+        other => other
+            .display_as(field.tag)
+            .to_string()
+            .trim()
+            .parse()
+            .unwrap_or(1),
+    }
+}
+
 /// Parse EXIF from a file, tolerating non-fatal defects (partial result).
 fn read_exif(path: &Path) -> Option<Exif> {
     let file = File::open(path).ok()?;

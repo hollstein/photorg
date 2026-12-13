@@ -52,10 +52,16 @@ All four must pass before a `feature/*` branch is merged into `dev`.
 - **Dry-run is the default** for anything destructive. Mutating operations
   require an explicit flag (`--apply`); listing/planning is the default.
 - Dependencies: maintained crates only, minimal feature sets. Prefer pure-Rust
-  where practical (metadata: `kamadak-exif`; CLI: `clap`; dates: `chrono`).
+  where practical (metadata: `kamadak-exif`; CLI: `clap`; dates: `chrono`;
+  vision (organize): `ort` + `image`).
 - Keep modules small: `cli` (parsing), `commands/*` (one tool each),
   `metadata` (extraction/validation), `naming` (pure name logic — easily
-  unit-testable), `scan` (filesystem traversal).
+  unit-testable), `scan` (filesystem traversal), `vision` (ONNX model
+  download/inference), `features` (extracted-feature + cache types),
+  `classify` (pure categorization rules — easily unit-testable).
+- `organize` downloads its ONNX models once into the user cache dir
+  (`~/.cache/photorg/models`); images never leave the machine. Never
+  commit model files or the feature cache to the repo.
 - Deterministic output: process files in sorted order; summary line at the
   end; human-readable `old -> new` lines on stdout, errors on stderr.
 

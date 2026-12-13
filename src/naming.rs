@@ -48,6 +48,16 @@ fn stem_has_renamed_prefix(stem: &str) -> bool {
     pattern_ok
 }
 
+/// Parse a leading `YYYYMMDD-HH:MM:SS-` prefix into a timestamp, if the
+/// stem is validly prefixed (used as a taken-time fallback by `organize`).
+pub fn parse_renamed_prefix(path: &Path) -> Option<NaiveDateTime> {
+    let stem = path.file_stem().and_then(|s| s.to_str())?;
+    if !stem_has_renamed_prefix(stem) {
+        return None;
+    }
+    NaiveDateTime::parse_from_str(&stem[..PREFIX_LEN - 1], "%Y%m%d-%H:%M:%S").ok()
+}
+
 /// Does this path's file stem already carry a `YYYYMMDD-HH:MM:SS-` prefix?
 pub fn has_renamed_prefix(path: &Path) -> bool {
     path.file_stem()
