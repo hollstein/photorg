@@ -47,9 +47,9 @@ photorg date-rename [--apply] <input>
   the format (Linux-first). Stem and extension case are preserved exactly;
   the file stays in its directory.
 - **Idempotency.** If the stem already starts with a `YYYYMMDD-HH:MM:SS-`
-  prefix equal to the computed timestamp, the file is skipped as already
-  renamed. If such a prefix exists but differs, it is replaced (re-running
-  after manual EXIF corrections stays stable).
+  prefix, the file is skipped as already renamed — regardless of whether
+  that timestamp matches the EXIF date, and regardless of whether the file
+  still has usable metadata. Already-renamed files are never touched again.
 - **Collisions.** `rename` must never overwrite. If the target name is
   taken (on disk or by an earlier planned rename in this run), append
   `-2`, `-3`, … before the extension until free.

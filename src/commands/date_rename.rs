@@ -37,6 +37,13 @@ pub fn run(input: &Path, apply: bool) -> u8 {
             continue;
         }
 
+        // Already renamed by photorg: skip before even looking at metadata.
+        if naming::has_renamed_prefix(path) {
+            skipped += 1;
+            println!("SKIP {display_name} (already renamed)");
+            continue;
+        }
+
         let Some(taken) = metadata::date_taken(path) else {
             skipped += 1;
             println!("SKIP {display_name} (no usable date in metadata)");
