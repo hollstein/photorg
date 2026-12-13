@@ -28,6 +28,10 @@ cargo build --release   # needs a C linker (cc) and ar
 cp target/release/photorg ~/.local/bin/
 ```
 
+## Docs
+
+📖 **<https://hollstein.github.io/photorg/>** — tools, the full `organize` heuristics, and the [changelog](https://hollstein.github.io/photorg/changelog/). Source: [`docs/`](docs/) (Zensical, deployed via GitHub Pages).
+
 ## License
 
-MIT — see [LICENSE](LICENSE). Specs: [SPECS.md](SPECS.md) · Changelog: [docs](docs/changelog.md) · Workflow: [AGENTS.md](AGENTS.md)
+MIT — see [LICENSE](LICENSE). Specs: [SPECS.md](SPECS.md) · Workflow: [AGENTS.md](AGENTS.md)
