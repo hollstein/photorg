@@ -8,6 +8,7 @@ copyright = "Copyright &copy; 2026 Andre · MIT License"
 
 nav = [
   { "Home" = "index.md" },
+  { "organize — heuristics" = "organize.md" },
   { "Changelog" = "changelog.md" },
 ]
 
