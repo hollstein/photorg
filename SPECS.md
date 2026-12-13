@@ -120,7 +120,10 @@ photorg organize [--apply] <input>
 - **Output.** One line per photo (`name -> original/, great/, people`
   plus the reason for `bad`/`duplicates`), `SKIP` lines, summary
   (`Would organize X, skipped Y, errors Z` / `Organized X, …`).
-  Per-file errors are reported and processing continues.
+  Per-file errors are reported and processing continues. Progress
+  during (potentially minutes-long) analysis — `[n/total] file`
+  counters, organizing lines, elapsed time — goes to stderr so
+  stdout stays machine-parseable.
 - **Known limitations (v1).** Composition/aesthetics beyond the
   defects above are not judged. MUSIQ margins are narrow (blurry
   faces 18–26 vs sharp 27–64 on the calibration set); squinting can
