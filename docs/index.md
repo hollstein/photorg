@@ -36,4 +36,4 @@ cp target/release/photorg ~/.local/bin/
 
 ## License
 
-MIT. Full specification: `SPECS.md` in the repository. Changes: [Changelog](changelog.md).
+MIT. Full specification: `SPECS.md` in the repository. How `organize` decides: [heuristics](organize.md). Changes: [Changelog](changelog.md).
