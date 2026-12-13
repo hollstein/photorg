@@ -1,6 +1,6 @@
 [package]
 name = "photorg"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 description = "Organize photos from the command line"
 license = "MIT"
