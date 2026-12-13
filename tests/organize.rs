@@ -195,3 +195,89 @@ fn apply_with_cache_moves_to_original_and_copies_categories() {
     );
     assert!(!dir.path().join("great/good-2.jpg").exists());
 }
+
+const GOOD_FACE: &str =
+    "{\"x\":0.4,\"y\":0.3,\"w\":0.05,\"h\":0.07,\"score\":0.9,\"frontal\":true,\
+                         \"ear_left\":0.25,\"ear_right\":0.25,\"lap_var\":1000.0,\"musiq\":55.0}";
+
+#[test]
+fn second_run_with_same_stamp_skips() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let good = write_photo(dir.path(), "good.jpg");
+    seed_cache(dir.path(), &[cache_entry(&good, GOOD_FACE, None)]);
+
+    let out = run_organize(dir.path(), &["--apply"]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    // Stamp + manifest written by the successful apply.
+    let meta =
+        fs::read_to_string(dir.path().join(".photorg/organize-meta.json")).expect("meta written");
+    assert!(
+        meta.contains(env!("CARGO_PKG_VERSION")),
+        "meta should carry current version, got: {meta}"
+    );
+    assert!(dir.path().join(".photorg/organize-manifest.json").exists());
+
+    // Same version again: explicit skip, exit 0.
+    let out2 = run_organize(dir.path(), &[]);
+    assert!(out2.status.success(), "stderr: {}", stderr(&out2));
+    assert!(
+        stdout(&out2).contains("Already organized"),
+        "got: {}",
+        stdout(&out2)
+    );
+}
+
+#[test]
+fn stale_stamp_reconciles_category_only_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // keep.jpg already in original/; extra.jpg only in great/ (different
+    // bytes = different content hash).
+    let original = dir.path().join("original");
+    let great = dir.path().join("great");
+    fs::create_dir_all(&original).expect("original dir");
+    fs::create_dir_all(&great).expect("great dir");
+    let keep = write_photo(&original, "keep.jpg");
+    let mut extra_bytes = decode_b64(TINY_JPEG_B64);
+    for b in extra_bytes.iter_mut().skip(300).take(16) {
+        *b ^= 0xFF;
+    }
+    let extra = great.join("extra.jpg");
+    fs::write(&extra, &extra_bytes).expect("write extra");
+
+    seed_cache(
+        dir.path(),
+        &[
+            cache_entry(&keep, GOOD_FACE, None),
+            cache_entry(&extra, GOOD_FACE, None),
+        ],
+    );
+    // Stale stamp from an older tool version.
+    fs::write(
+        dir.path().join(".photorg/organize-meta.json"),
+        "{\"tool_version\":\"0.1.0\",\"feature_version\":1,\"rules_version\":1,\"organized_at_unix\":1}",
+    )
+    .expect("write stale meta");
+
+    // Dry-run: adoption is planned, nothing copied yet.
+    let dry = run_organize(dir.path(), &[]);
+    assert!(dry.status.success(), "stderr: {}", stderr(&dry));
+    let out = stdout(&dry);
+    assert!(out.contains("ADOPT"), "got: {out}");
+    assert!(!original.join("extra.jpg").exists());
+
+    // Apply: extra.jpg adopted into original/, stamp updated.
+    let applied = run_organize(dir.path(), &["--apply"]);
+    assert!(applied.status.success(), "stderr: {}", stderr(&applied));
+    assert!(original.join("extra.jpg").exists());
+    assert!(extra.exists(), "source category copy must be retained");
+    let meta = fs::read_to_string(dir.path().join(".photorg/organize-meta.json")).expect("meta");
+    assert!(
+        meta.contains(env!("CARGO_PKG_VERSION")),
+        "meta should be updated to current version, got: {meta}"
+    );
+
+    // And now the folder counts as organized.
+    let again = run_organize(dir.path(), &[]);
+    assert!(again.status.success());
+    assert!(stdout(&again).contains("Already organized"));
+}

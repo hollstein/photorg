@@ -5,6 +5,12 @@
 
 use crate::features::PhotoFeatures;
 
+/// Bump whenever classification rules or thresholds change in a way
+/// that would alter previously assigned categories. Together with the
+/// tool version and feature version this forms the organizer stamp
+/// stored in organized folders (`organize-meta.json`).
+pub const RULES_VERSION: u32 = 1;
+
 /// Category folders created under the target directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
