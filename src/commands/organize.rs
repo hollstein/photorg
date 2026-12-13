@@ -42,6 +42,7 @@ struct Item {
 }
 
 pub fn run(input: &Path, apply: bool) -> u8 {
+    let started = std::time::Instant::now();
     let top_files = match scan::collect_files(input) {
         Ok(files) => files,
         Err(e) => {
@@ -133,10 +134,16 @@ pub fn run(input: &Path, apply: bool) -> u8 {
     }
 
     if !misses.is_empty() {
+        eprintln!(
+            "Analyzing {} photo(s) with local vision models (this can take a while; results are cached)…",
+            misses.len()
+        );
         match vision::ensure_models().and_then(|dir| vision::Models::load(&dir)) {
             Ok(mut models) => {
-                for miss in &misses {
+                let total = misses.len();
+                for (done, miss) in misses.iter().enumerate() {
                     let item = &mut items[miss.item_idx];
+                    eprintln!("  [{}/{}] {}", done + 1, total, item.file_name);
                     match models.extract(&item.path) {
                         Ok(mut feats) => {
                             feats.size = miss.size;
@@ -256,6 +263,12 @@ pub fn run(input: &Path, apply: bool) -> u8 {
             format!(" ({reason})")
         };
 
+        if apply {
+            // Progress heartbeat on stderr (the plan/result line follows
+            // on stdout once this photo is done).
+            eprintln!("organizing {item_name}…", item_name = item.file_name);
+        }
+
         if !apply {
             organized += 1;
             if item.in_original {
@@ -356,6 +369,7 @@ pub fn run(input: &Path, apply: bool) -> u8 {
     } else {
         println!("Would organize {organized}, skipped {skipped}, errors {errors}");
     }
+    eprintln!("Done in {:.1}s", started.elapsed().as_secs_f64());
     if errors > 0 {
         1
     } else {
